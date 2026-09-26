@@ -261,7 +261,7 @@ namespace BinF::Engine {
 
 
     void ExitInput() {
-        #if BINF_PLATFORM
+        #if BINF_PLATFORM == DESKTOP_SDL
             if (Gamepad) { SDL_CloseGamepad(Gamepad); Gamepad = nullptr; }
             SDL_QuitSubSystem(SDL_INIT_GAMEPAD);
         #endif
