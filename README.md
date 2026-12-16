@@ -1,7 +1,15 @@
 # Binary Factorium
 
+<!--
+    Copyright (c) 2026 BinF Developers
+    Licensed under the Apache License, Version 2.0
+-->
+
+<div allign="center">
+
 ![BinnerFactorium Banner alt text?](./webassets/BannerFactorium.png)
 
+</div>
 
 > Do you love the *sweet smell of industry* in the morning?
 
@@ -43,6 +51,16 @@ If you want to know the intended (& already planned) resource flow, look at [thi
 
 > Yes, I love pasting in links °v°
 
+### As of December 2026
+
+**STATUS UPDATE!** I am working, together with people I know, on another project (see my profile readme for more info), which has unfortunately been taking my attention from BinF.
+
+As said before, the goal of the MVP is still top-priority, and is being held hostage by issue [#15](https://github.com/studio-a-productions/BinaryFactorium/issues/15).
+
+I am searching for solutions to it, but it will take some time.
+
+> Performance Improvement Plans are not needed, rehiring is more cost-effective -- MegaCorp Inc. BioResource Management; MegaCorp Inc. | Building Tomorrow, Today!
+
 ## People
 
 ### StudA (me)
@@ -75,6 +93,7 @@ In short, **284 kilobytes** of our 512 kilobyte budget is used by literally just
 Why not use a single buffer? Well, screen tear is a big problem. If you want to know why, just search up why people use double buffering.
 
 ### BinF::Engine (remaining)
+
 | component | memory | info |
 | :-------- | :----: | :--- |
 | KeyTask | ~ 8.2 kb | The space allocated for the InputTask task/thread, which does debouncing on key presses async from game/engine logic |
@@ -86,8 +105,14 @@ Why not use a single buffer? Well, screen tear is a big problem. If you want to 
 | :-------- | :----: | :--- |
 | Local ChunkData | 2304 bytes | Soring local tiles in one big array (currently 3x3 chunks), not accounting for any nodes. |
 
-
+---
 
 **You have reached the bottem of the page**, please pay `500 MegaCredits` to continue.
 
 ![MegaCorp Incorporated corporation Fix-It contracted entity of personhood inside regulation low-budget suit](./webassets/PlayerSprite.gif)
+
+<!-- 
+    To anyone reading this, you have violated MegaCorp Inc. IP and will be charged with High Treason by the United Earth Judicial Court
+-->
+
+<!-- BIBBIDIBA <3 -->
