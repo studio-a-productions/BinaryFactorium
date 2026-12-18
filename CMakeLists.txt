@@ -43,9 +43,15 @@ file(GLOB_RECURSE BINF_LIB CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/lib/*.c"
 )
 
+file(GLOB_RECURSE BINF_HEADERS CONFIGURE_DEPENDS
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/*.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/include/*.h"
+)
+
 add_executable(BinaryFactorium 
     ${BINF_SRC} 
     ${BINF_LIB}
+    ${BINF_HEADERS} # because CMAKE DOESN'T WORK
 )
 
 target_include_directories(BinaryFactorium PUBLIC
