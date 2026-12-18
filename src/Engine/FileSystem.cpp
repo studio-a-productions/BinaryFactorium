@@ -13,10 +13,32 @@
 #include <SDL3/SDL.h>
 #endif
 
+// HATE.
+
 // TODO: make rename actually move files
 
+/* 
+    A bit of history,
+    
+    This part of BinF is so "fun" that it took almost two weeks of work.
+    
+    Because abstraction was needed, and would've payed off if I already wrote 
+        file reading into the game, this was created.
+    
+    The initial idea was to have a file table... but that was before I was 
+        informed that SD already has its own fs, which put all the work I did 
+        straight into the /lib part of the project as BFFR (unmaintained right now).
+    
+    There are two ways to use files, FileIDs and FileHandles. Preferably, one would 
+        use FileHandles, as they abstract IDs more "safely" (intent, not promise)
+    By default, the backend assumes you want to read, and thus defaults to read-only 
+        after each write operation (because a common state is easier to manage)
+    
+    THANKFULLY, SDL uses ptrs and SD's Files can be checked plainly, 
+        thus the backend can easily check if(file) ^^
+*/
+
 namespace BinF::Engine {
-    constexpr FilePath TableFileName = "/table.bff";
     static char* TruePathName = Calloc<char>(MaxFileName);
     using FileName = char[FILENAME_MAX];
     
@@ -70,7 +92,7 @@ namespace BinF::Engine {
     }
 
     bool FileHandle::IsValid() const {
-        return (m_id != FileInvalid);
+        return (m_id != FileInvalid /* always spare calls ;) */ && m_fs.IdValid(m_id));
     }
 
     u32 FileHandle::Size() const {
@@ -93,8 +115,6 @@ namespace BinF::Engine {
         FSResult rs = m_fs.DeleteFile(m_id);
         if (rs != FSResult::Ok)
             Logger.Error("(FileSys) Deleting file (id:%hhu) error '%u'", m_id, rs);
-        else if ((rs=m_fs.FreeID(m_id)) != FSResult::Ok)
-            Logger.Error("(FileSys) Freeing (id:%hhu) error '%u'", m_id, rs);
         m_id = FileInvalid; // discard id always (if something goes wrong, it probably doesn't matter)
         return rs;
     }
@@ -123,7 +143,7 @@ namespace BinF::Engine {
         
         if (
             #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-            !SD.begin(PIN_SDCARD_CS, GetSPI(), SPI_FREQUENCY, "/sd", MaxFiles, true)
+            !SD.begin(PIN_SDCARD_CS, GetSPI(), SPI_FREQUENCY, "/binf", MaxFiles, true)
             #elif BINF_PLATFORM == DESKTOP_SDL
             false
             #else
@@ -170,15 +190,24 @@ namespace BinF::Engine {
 
                 #if BINF_PLATFORM == DESKTOP_SDL
                 if (!FileExists(path)) EnsureFileExists(TruePath(path));
+
+                m_Impl.Files[i] = SDL_IOFromFile(TruePath(path), "rb");
+                
+                #elif BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
+                if (!FileExists(path)) {
+                    File temp = SD.open(path, FILE_APPEND, true);
+                    if (temp) temp.close();
+                }
+
+                m_Impl.Files[i] = SD.open(path, FILE_READ);
+                
                 #endif
 
-                m_Impl.Files[i] = 
-                    #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-                    SD.open(path, FILE_READ, !SD.exists(path));
-                    #elif BINF_PLATFORM == DESKTOP_SDL
-                        SDL_IOFromFile(TruePath(path), "rb");
-                    #endif
-                return i+1;
+                
+                if (!m_Impl.Files[i]) {
+                    m_Impl.FileNames[i][0] = '\0';
+                    return FileInvalid;
+                } else return i+1;
             }
         }
         return FileInvalid;
@@ -277,10 +306,13 @@ namespace BinF::Engine {
     }
 
     FSResult FileSystemClass::ReadFile(FileID id, void* dest, u32 size, const u32 offset) {
+        if (!IdValid(id--)) return FSResult::NotFound;
+        if (!m_Impl.Files[id]) return FSResult::IOError;
+
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         WaitForSPI();
         #endif
-        if (!IdValid(id--)) return FSResult::NotFound;
+
         if (!size) size = offset ? 
             #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
             m_Impl.Files[id].size() 
@@ -295,18 +327,23 @@ namespace BinF::Engine {
             #endif
             ;
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-        if (!m_Impl.Files[id].available()) return FSResult::IOError;
-        m_Impl.Files[id].seek(offset);
-        m_Impl.Files[id].read((u8*)dest, size);
+        if (!m_Impl.Files[id].seek(offset) ||
+            m_Impl.Files[id].read((u8*)dest, size) != size)
+            return FSresult::IOError;
+
+        
         #elif BINF_PLATFORM == DESKTOP_SDL
-        SDL_SeekIO(m_Impl.Files[id], offset, SDL_IO_SEEK_SET);
-        SDL_ReadIO(m_Impl.Files[id], dest, size);
+        if (SDL_SeekIO(m_Impl.Files[id], offset, SDL_IO_SEEK_SET) < 0)
+            return FSResult::IOError;
+        if (SDL_ReadIO(m_Impl.Files[id], dest, size) != size)
+            return FSResult::IOError;
         #endif
         return FSResult::Ok;
     }
 
     FSResult FileSystemClass::WriteFile(FileID id, const void* data, u32 size, u32 offset) {
         if (!IdValid(id--)) return FSResult::NotFound;
+        if (!m_Impl.Files[id]) return FSResult::IOError;
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         WaitForSPI();
         #endif
@@ -329,7 +366,7 @@ namespace BinF::Engine {
         
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         m_Impl.Files[id].close();
-        m_Impl.Files[id] = SD.open(m_Impl.FileNames[id], FILE_WRITE);
+        m_Impl.Files[id] = SD.open(m_Impl.FileNames[id], "r+");
         #elif BINF_PLATFORM == DESKTOP_SDL
         SDL_CloseIO(m_Impl.Files[id]);
         m_Impl.Files[id] = SDL_IOFromFile(TruePath(m_Impl.FileNames[id]), "r+b");
@@ -337,26 +374,24 @@ namespace BinF::Engine {
         
         // error checks
         if (!m_Impl.Files[id]) return FSResult::IOError;
-        #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026    
-        if (!m_Impl.Files[id].availableForWrite()) {
-            m_Impl.Files[id].close();
-            Bad();
-            return FSResult::IOError;
-        }
-        #endif
+        /* previously also checked for "available for write" in FRI3D badges, 
+            but std Arduino doesn't implement it, thus it always returned 0 
+        */
+
+
         FSResult res = FSResult::Ok;
 
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-        m_Impl.Files[id].seek(offset);
-        if (m_Impl.Files[id].write((const u8*)data, size) != size) {
+        if (!m_Impl.Files[id].seek(offset) || m_Impl.Files[id].write((const u8*)data, size) != size) {
             Logger.Error("(FileSys) Write Error '%d'", m_Impl.Files[id].getWriteError());
             res = FSResult::IOError;
         }
         m_Impl.Files[id].close();
         m_Impl.Files[id] = SD.open(m_Impl.FileNames[id]);
         #elif BINF_PLATFORM == DESKTOP_SDL
-        SDL_SeekIO(m_Impl.Files[id], offset, SDL_IO_SEEK_SET);
-        if (SDL_WriteIO(m_Impl.Files[id], data, size) != size) {
+        if (SDL_SeekIO(m_Impl.Files[id], offset, SDL_IO_SEEK_SET) < 0 || 
+            SDL_WriteIO(m_Impl.Files[id], data, size) != size) 
+        {
             Logger.Error("(FileSys) Write Error '%s'", SDL_GetError());
             res = FSResult::IOError;
         }
@@ -399,14 +434,22 @@ namespace BinF::Engine {
         if (m_Impl.Files[id]) 
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
             m_Impl.Files[id].close();
-        SD.remove(m_Impl.FileNames[id]);
+        
+        if (!SD.remove(m_Impl.FileNames[id])) {
+            FreeID(++id);
+            return FSResult::IOError;
+        }
         
         #elif BINF_PLATFORM == DESKTOP_SDL
             {
                 SDL_CloseIO(m_Impl.Files[id]);
                 m_Impl.Files[id] = nullptr;
             }
-        SDL_RemovePath(TruePath(m_Impl.FileNames[id]));
+        
+        if (!SDL_RemovePath(TruePath(m_Impl.FileNames[id]))) {
+            FreeID(++id);
+            return FSResult::IOError;
+        }
         #endif
             
 
@@ -433,8 +476,15 @@ namespace BinF::Engine {
             #endif
         ) return InvalidFile;
 
-        const auto newid = GetFileID(path);
+        const FileID newid = GetFileID(path);
         if (newid == FileInvalid) return InvalidFile;
+
+        if (size)
+        if (WriteFile(newid, m_Impl.Buffer, size, 0) != FSResult::Ok) {
+            DeleteFile(newid);
+            return InvalidFile;
+        }
+
         return *New<FileHandle>(*this, newid);
     }
     
