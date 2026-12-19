@@ -14,6 +14,7 @@
 #include "Engine/Math.hpp"
 #include "Engine/Renderer.hpp"
 #include "Engine/FileSystem.hpp"
+#include "Engine/Utility.hpp"
 
 namespace BinF::Engine {
     // RESOURCE MANAGER

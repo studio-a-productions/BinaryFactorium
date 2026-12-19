@@ -13,7 +13,7 @@
 #endif
 
 namespace BinF::Engine {
-    template <typename T, typename... Args>
+    template <typename... Args>
     inline s32 Snprintf(char* txt, u32 mxl, const char*fmt,  Args&&... args) {
         
         return
@@ -24,6 +24,14 @@ namespace BinF::Engine {
         #else
         0
         #error NOT IMPL
+        #endif
+    }
+
+    inline void Memset(void* out, u8 a, u16 n) {
+        #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
+        memset(out, a, n);
+        #elif BINF_PLATFORM == DESKTOP_SDL
+        SDL_memset(out, a, n);
         #endif
     }
 }
