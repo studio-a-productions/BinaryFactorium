@@ -21,6 +21,10 @@ namespace BinF::Engine {
         T q = a / b;
         return ((a % b != 0) && (a < 0)) ? q-1 : q;
     }
+    template<typename T>
+    constexpr inline T Max(T a, T b) {
+        return a > b ? a : b;
+    }
 
     constexpr inline f32 Lerp(const f32 a, const f32 b, const f32 t) {
         return a + (b - a) * t;

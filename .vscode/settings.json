@@ -3,6 +3,7 @@
     "cmake.cmakePath": "C:\\Program Files\\Microsoft Visual Studio\\18\\Community\\Common7\\IDE\\CommonExtensions\\Microsoft\\CMake\\CMake\\bin\\cmake.exe",
     // only for desktop dev
     "C_Cpp.intelliSenseEngine": "default",
-    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools"
+    "C_Cpp.default.configurationProvider": "ms-vscode.cmake-tools",
+    "python-envs.defaultEnvManager": "ms-python.python:venv"
     
 }
