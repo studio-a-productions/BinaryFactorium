@@ -8,9 +8,15 @@
 #include <BinF/Engine.hpp>
 #include <BinF/Game/Chunk.hpp>
 
+#include <limits>
+
 namespace BinF::Game {
     // Chunk Coordinates
     using WorldAxis = s32;
+    constexpr s64 WorldAxisMin = (std::numeric_limits<WorldAxis>::min)(), WorldAxisMax = (std::numeric_limits<WorldAxis>::max)();
+
+    // can read from disk ?
+    void InitWorld();
 
     void RegenWorld();
 
@@ -22,5 +28,7 @@ namespace BinF::Game {
 
     // cleans the world-allocated data
     void DestroyWorld();
+
+    bool SaveWorld();
     
 }

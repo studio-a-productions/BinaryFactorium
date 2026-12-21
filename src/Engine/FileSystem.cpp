@@ -329,7 +329,7 @@ namespace BinF::Engine {
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         if (!m_Impl.Files[id].seek(offset) ||
             m_Impl.Files[id].read((u8*)dest, size) != size)
-            return FSresult::IOError;
+            return FSResult::IOError;
 
         
         #elif BINF_PLATFORM == DESKTOP_SDL

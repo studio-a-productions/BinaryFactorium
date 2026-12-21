@@ -3,6 +3,7 @@
 
 #include "Assets/Palettes.hpp"
 #include "Assets/Assemblermk1.hpp"
+#include "Assets/ConfButton.hpp"
 #include "Assets/Conmk1.hpp"
 #include "Assets/Conmk2.hpp"
 #include "Assets/Conmk3.hpp"
@@ -14,5 +15,8 @@
 #include "Assets/Player.hpp"
 #include "Assets/Smeltermk1.hpp"
 #include "Assets/StartButton.hpp"
+#include "Assets/Surf48x32.hpp"
+#include "Assets/Surf64x48.hpp"
+#include "Assets/Surf64x64.hpp"
 #include "Assets/Tiles.hpp"
 #include "Assets/TitleScreen.hpp"

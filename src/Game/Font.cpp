@@ -12,7 +12,7 @@ namespace BinF::Game {
     using Engine::screen_pos;
 
     static inline void ToUppercase(char* txt) {
-        while (*txt) {
+        while (*txt != '\0') {
             if (*txt >= 'a' && *txt <= 'z') 
                 *txt = static_cast<char>(*txt - ('a' - 'A'));
             
@@ -85,7 +85,7 @@ namespace BinF::Game {
                     pos++;
                     continue;
                 case ' ':
-                case '\t':
+                case '\t': {
                     const screen_pos spaces = (c == '\t') ? 4 : 1;
 
                     for (screen_pos i = 0; i < spaces; i++)
@@ -93,7 +93,9 @@ namespace BinF::Game {
                             cursorX = sx;
                             cursorY += lineHeight;
                         } else cursorX += FontWidth;
+                    pos++;
                     continue;
+                   }
                 default:
                     // first find the end of cur word
                     u16 wordEnd = pos;
@@ -121,6 +123,7 @@ namespace BinF::Game {
                         cursorX += FontWidth;
                         pos++;
                     }
+                    continue;
             }
         }
 

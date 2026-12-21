@@ -26,7 +26,7 @@ namespace BinF::Game {
     }
 
     inline bool TileWalkable(Tile tile) {
-        return (1<<6) & tile;
+        return !((1<<6) & tile);
     }
 
     inline u8 TileSpriteIndx(Tile tile) {

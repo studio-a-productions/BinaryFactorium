@@ -26,6 +26,7 @@ namespace BinF::Engine {
         0x1C92,
         0x2124,
         0x2149,
+        0x224A,
         0x23AD,
         0x3184,
         0x31A6,

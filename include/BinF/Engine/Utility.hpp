@@ -18,11 +18,11 @@ namespace BinF::Engine {
         
         return
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-        snprintf(txt, mxl, fmt, std::forward<Args>(args)...)
+        snprintf(txt, mxl, fmt, std::forward<Args>(args)...);
         #elif BINF_PLATFORM == DESKTOP_SDL
-        SDL_snprintf(txt, mxl, fmt, std::forward<Args>(args)...)
+        SDL_snprintf(txt, mxl, fmt, std::forward<Args>(args)...);
         #else
-        0
+        0;
         #error NOT IMPL
         #endif
     }
