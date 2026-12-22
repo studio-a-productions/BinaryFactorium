@@ -164,11 +164,9 @@ namespace BinF::Engine {
     // clear frame buffer 
     void ClearFrame(const colour col) {
         ReqTime();
-        Logger.Info("(Renderer) Starting Clear Frame...");
         for (screen_pos i = 0U; i < screen_y; i++)
             for (screen_pos j = 0U; j < screen_x; j++)
                 framebuffer[i][j] = col;
-        Logger.Info("(Renderer) Clearing took %u seconds", ReqTime());
     }
 
 

@@ -527,9 +527,15 @@ namespace BinF::Game {
         return true;
     }
 
+    static inline bool ViewInside(const CacheSlot& slot) {
+        return SlotIndex(slot, Camera.x - 1, Camera.y - 1) >= 0 && SlotIndex(slot, Camera.x + 1, Camera.y + 1) >= 0;
+    }
+
     // ifn't camera in region o' cur slot
     static void EnterRegion(const Region& home) {
+        const bool mustSwitch = CurrentSlot > 0 || !ViewInside(CacheSlots[CurrentSlot]);
         CacheSlot* next = nullptr;
+
 
         for (CacheSlot& slot : CacheSlots)
             if ((slot.state == CacheSlot::State::Loading || slot.state == CacheSlot::State::Ready)
@@ -537,16 +543,21 @@ namespace BinF::Game {
         
         if (!next) {
             CacheSlot& spare = CacheSlots[CurrentSlot < 0 ? 0 : 1 - CurrentSlot];
-            if (spare.state != CacheSlot::State::Empty) {
+            if (spare.state == CacheSlot::State::Loading || spare.state == CacheSlot::State::Ready)
                 BeginFlush(spare);
+            if (spare.state != CacheSlot::State::Empty) {
+                if (!mustSwitch) return;
                 Finish(spare);
             }
             BeginLoad(spare, home);
             next = &spare;
         }
 
-        Finish(*next);
-        if (CurrentSlot >= 0) BeginFlush(CacheSlots[CurrentSlot]);
+        if (next->state != CacheSlot::State::Ready) {
+            if (!mustSwitch) return;
+            Finish(*next);
+        }
+        //if (CurrentSlot >= 0) BeginFlush(CacheSlots[CurrentSlot]);
         CurrentSlot = static_cast<s32>(next - CacheSlots);
     }
 
@@ -555,21 +566,28 @@ namespace BinF::Game {
             StepSlot(slot, SegmentsPerUpdate);
 
         const Region home = OwnerOf(Camera.x, Camera.y);
-        if (CurrentSlot < 0 || !SameRegion(CacheSlots[CurrentSlot].region, home))
+        if (CurrentSlot < 0 || !SameRegion(CacheSlots[CurrentSlot].region, home)) {
             EnterRegion(home);
+
+            if (!SameRegion(CacheSlots[CurrentSlot].region, home)) 
+                return;
+        }
         
         const s32 zx = EdgeZone(Camera.x);
         const s32 zy = EdgeZone(Camera.y);
         if (!zx && !zy) return;
 
         CacheSlot& spare = CacheSlots[1 - CurrentSlot];
-        const Region want = (zx) ? Region{ home.x + zx, home.y} : Region{ home.x, home.y + zy};
+        const Region wantX = { home.x + zx, home.y };
+        const Region wantY = { home.x, home.y + zy };
 
-        if ((spare.state == CacheSlot::State::Loading || spare.state == CacheSlot::State::Ready)
-            && !SameRegion(spare.region, want))
-                BeginFlush(spare);
+
+        if (spare.state == CacheSlot::State::Loading || spare.state == CacheSlot::State::Ready) {
+            const bool useful = (zx && SameRegion(spare.region, wantX)) || (zy && SameRegion(spare.region, wantY));
+            if (!useful) BeginFlush(spare);
+        }
         else if (spare.state == CacheSlot::State::Empty)
-            BeginLoad(spare, want);
+            BeginLoad(spare, zx ? wantX : wantY);
         
     }
 

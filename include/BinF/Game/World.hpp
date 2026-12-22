@@ -29,6 +29,8 @@ namespace BinF::Game {
     // cleans the world-allocated data
     void DestroyWorld();
 
+    void DeleteWorld();
+
     bool SaveWorld();
     
 }
