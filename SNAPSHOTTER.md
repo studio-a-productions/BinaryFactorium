@@ -28,6 +28,7 @@ The game uses Fri3d Badge buttons, and your keyboard is mapped to it in an uneth
 The following are scancodes that map to these buttons (physical locations), which can map onto different actual keys:
 
 | Game "Key" | Scankey |
+| :-- | :-: |
 | A | Q |
 | B | E |
 | X | Z |
