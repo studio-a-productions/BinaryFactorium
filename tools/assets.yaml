@@ -1,0 +1,73 @@
+# BinF asset description -- read by tools/auto-gen.py
+#
+#   python3 tools/auto-gen.py             generate headers
+#   python3 tools/auto-gen.py --dry-run   preview, writes nothing
+#
+# Images are grouped automatically: assets/<folder>/<name>_<frame>.png
+# (name_00, name_0 and name0 all work). Same folder + same name = one asset.
+# Everything below is OPTIONAL: an asset with no rule gets the defaults.
+
+source:
+  dir: assets                        # relative to the repo root
+
+output:
+  dir: include/BinF/Game/Assets      # one <Name>.hpp per asset + Palettes.hpp
+  namespace: BinF::Game
+  aggregate: include/BinF/Game/Assets.hpp   # includes everything; null = don't generate
+  asset_type_include: BinF/Game/AssetType.hpp
+  backup_dir: tools/out/backup       # hand-written files are copied here before being replaced
+
+naming: pascal                       # title_screen -> TitleScreen   (or: raw)
+
+defaults:
+  type: auto                         # 1 image -> singleton, several -> framed
+  palette: default
+
+# Palettes. 'default' exists implicitly with max_colours 255, so you only need
+# this section to add more palettes or to lower a limit.
+# Index 0 is always transparent; max_colours counts the real colours (<= 255).
+palettes:
+  default:
+    max_colours: 255
+  # ui:
+  #   max_colours: 64
+
+# Writes the chosen palette into the engine's ColourPalette[] (Palette.hpp), so the
+# engine and the generated indices can never drift apart. Only that one array is
+# replaced; the original file is backed up first. Set enabled: false to leave it alone.
+engine_palette:
+  enabled: true
+  palette: default
+  file: include/BinF/Engine/Palette.hpp
+
+# Per-asset rules. Key = "folder/name" (see the list printed by the tool), a bare
+# name, or a glob such as "cursors/*". Exact keys win over globs.
+#
+# Options:
+#   name:    C++ identifier (default: PascalCase of the name)
+#   type:    singleton | box | framed | auto
+#              singleton  one image, flat 1D array          Name[W*H]
+#              box        one image, 2D array               Name[H][W]
+#              framed     N same-sized images, array of box Name[N][H][W]
+#   slice:   [cell_w, cell_h]  cut each image into a grid of frames (row-major); framed only
+#   palette: which palette the asset is mapped onto
+#   skip:    true to ignore the asset
+#   header:  file name of the header (default: <name>.hpp)
+assets:
+  tiles/tile:
+    name: Tiles                      # the game already uses `Tiles`
+    type: framed
+
+  screens/title_screen:
+    type: singleton
+
+  player/player:
+    type: framed
+
+  miner/miner:
+    type: framed
+
+  fonts/font:
+    name: FontGlyphs                 # avoids clashing with Game/Font.hpp
+    type: framed
+    slice: [6, 8]                    # 96x64 sheet -> 16x8 glyphs of 6x8 (FontWidth x FontHeight)

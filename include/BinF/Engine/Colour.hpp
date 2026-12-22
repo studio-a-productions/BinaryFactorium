@@ -10,11 +10,11 @@
 namespace BinF::Engine {
     using colour = u16;
 
-    constexpr inline colour ToColour(u8 b, u8 g, u8 r) {
+    constexpr inline colour ToColour(const u8 r, const u8 g, const u8 b) {
         return (colour)(
-        ((b & 0xF8) << 3) |
-        ((g & 0xFC) << 3) |
-        ((r & 0xF8) >> 8)
+            ((colour)((r >> 3) & 0x1F) << 11)   |
+            ((colour)((g >> 2) & 0x3F) << 5 )   |
+            (colour)( (b >> 3) & 0x1F )
         );
     }
 

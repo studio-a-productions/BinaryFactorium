@@ -8,6 +8,7 @@
 #include "World.hpp"
 
 namespace BinF::Game {
+    // the seed of a new life
     using Seed = BinF::u32;
     
     // set seed 

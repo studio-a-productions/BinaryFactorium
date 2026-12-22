@@ -6,7 +6,13 @@
 #pragma once
 
 #include "common.hpp"
+#if BINF_PLATFORM == FRI3D2026 || BINF_PLATFORM == FRI3D2024
 #include <SD.h>
+#elif BINF_PLATFORM == DESKTOP_SDL
+// I love porting
+#include <SDL3/SDL_filesystem.h>
+#include <SDL3/SDL_iostream.h>
+#endif
 
 namespace BinF::Engine {
     // a number representing an active file within a FS
@@ -20,10 +26,10 @@ namespace BinF::Engine {
     constexpr FilePath FSExtension = ".bff";
     constexpr FileID MaxOpenFiles = 16U;
     constexpr u32 MaxFileName = FILENAME_MAX-24U;
-    constexpr u16 MaxFiles = 100U;
+
     constexpr u32 TableBufferSize = 100U;
     constexpr u64 FSMinSize = ONE_KB*5000ULL;   /* ~ 5 MB  */
-    constexpr u32 MaxFileSize = ONE_KB*10U;     /* ~ 10 KB */
+    constexpr u32 MaxFileSize = ONE_KB*103U;     /* ~ 100 KB */
 
     enum class FSResult : BinF::u8 {
         Ok = 0,
@@ -47,7 +53,11 @@ namespace BinF::Engine {
 
     struct FileSysImpl {
         char FileNames[MaxOpenFiles][FILENAME_MAX];
+        #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         File Files[MaxOpenFiles];
+        #elif BINF_PLATFORM == DESKTOP_SDL
+        SDL_IOStream* Files[MaxOpenFiles] = { nullptr };
+        #endif
         char* Buffer;
     };
 
@@ -94,9 +104,10 @@ namespace BinF::Engine {
         // ID is clear for other files, thus invalid (unsafe)
         FSResult
         FreeID(FileID);
+        
+        bool IdValid(FileID) const;
     private:
         bool PathValid(FilePath) const;
-        bool IdValid(FileID) const;
         FSState Bad();
         FileID NewFileID(FilePath);
         // opaque handle implementation
