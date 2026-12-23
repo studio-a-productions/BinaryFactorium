@@ -27,7 +27,7 @@ namespace BinF::Game {
         }
     }
 
-    void DrawSurfaceWithText(const char* txt, Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel) {
+    void DrawSurfaceWithText(const char* txt, Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel, u16 offset) {
         using Engine::screen_pos;
         if (!txt) return;
 
@@ -66,7 +66,7 @@ namespace BinF::Game {
                 return;
         }
 
-        RenderText(txt, txtX, txtY, txtXEnd, txtYEnd);
+        RenderText(txt, txtX, txtY, txtXEnd, txtYEnd, offset);
 
     }
 }

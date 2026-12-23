@@ -533,7 +533,7 @@ namespace BinF::Game {
 
     // ifn't camera in region o' cur slot
     static void EnterRegion(const Region& home) {
-        const bool mustSwitch = CurrentSlot > 0 || !ViewInside(CacheSlots[CurrentSlot]);
+        const bool mustSwitch = CurrentSlot < 0 || !ViewInside(CacheSlots[CurrentSlot]);
         CacheSlot* next = nullptr;
 
 

@@ -19,8 +19,8 @@
 namespace BinF::Game {
     using Engine::FileSystem;
 
-    constexpr char SettingsFileName[]           = "/binf/settings.bin";
-    constexpr u32 SettingsVersion               = 0x01U;
+    constexpr char SettingsFileName[]           = "/settings.bnf";
+    constexpr u32 SettingsVersion               = 0x03U;
     constexpr Engine::screen_pos StartButtonX   = 25;
     constexpr Engine::screen_pos StartButtonY   = 100;
     constexpr Engine::screen_pos ConfButtonX    = StartButtonX;
@@ -32,47 +32,55 @@ namespace BinF::Game {
 
     const char* MMMsgText = "[BEWARE] \nLoading a world might delete the old one.\n\nPress [A] to continue; [B] for back; [X] for definite new world";
 
-    enum class GameMode : u8 {
-        Start,
-        Pause,
-        Play,
-        Loading,
-        FAILURE = u8m /* death screen time!!! */,
-    };
-
     enum class LoadTarget : u8 {
         Start,
-        Game,
+        OldWorld,
+        NewWorld,
         Transition,
         Chunk /* loading a chunk took too long, and thus the player in edge cases gets a load screen */
     };
 
-    enum class MainMenu : u8 { Start, Warning, Config, Error };
+    enum class GameScreen : u8 {
+        Menu,
+        Game,
+        Loading,
+        FAILURE = u8m
+    };
+
+    enum class MainMenu : u8 { Start, Warning, Config, Worlds, Error };
 
     Engine::FileHandle* settingsf = &Engine::InvalidFile;
 
     struct Settings {
+        bool world;
         Seed worldseed;
+        WorldAxis camX = 0, camY = 0;
+        PixelOffset camCX = 0, camCY = 0;
     };
 
     // TODO: create GameState struct to hold the game state instead cuz this is not good!
 
-    static bool Running = true;
-    static GameMode currentMode = GameMode::Start;
-    static LoadTarget currentTarget = LoadTarget::Start;
-    static Settings settings;
-    static bool settingsLoadedCorrectly = false;
-    static bool newSeedRequested = false;
+    struct GameState {
+        bool running = false;
+        bool worldLoaded = false;
+        MainMenu menu = MainMenu::Start;
+        GameScreen screen = GameScreen::Loading;
+        LoadTarget screenTarget = LoadTarget::Start;
+        Settings settings;
+        Engine::FileHandle* settingsf;
+    };
+
+    static GameState state = GameState{};
 
     void Start() {
         Engine::Init();
         Logger.Info("I init!!!");
 
-        currentMode = GameMode::Loading;
-        currentTarget = LoadTarget::Start;
+        state.screen = GameScreen::Loading;
+        state.screenTarget = LoadTarget::Start;
     }
 
-    static void DisplayMainStart(MainMenu& cur) {
+    static void DisplayMainStart() {
         using Engine::JoystickX;
         using Engine::JoystickY;
 
@@ -94,13 +102,13 @@ namespace BinF::Game {
                 Engine::DrawSprite(StartButtonX, StartButtonY, StartButton[1][0], StartButtonSizes[0], StartButtonSizes[1]);
                 Engine::DrawSprite(ConfButtonX, ConfButtonY, ConfButton[0][0], ConfButtonSizes[0], ConfButtonSizes[1]);
                 if (Engine::ButtonPressed(Engine::KEY_A))
-                    cur = MainMenu::Warning;
+                    state.menu = MainMenu::Worlds;
                 break;
             case 1:
                 Engine::DrawSprite(StartButtonX, StartButtonY, StartButton[0][0], StartButtonSizes[0], StartButtonSizes[1]);
                 Engine::DrawSprite(ConfButtonX, ConfButtonY, ConfButton[1][0], ConfButtonSizes[0], ConfButtonSizes[1]);
                 if (Engine::ButtonPressed(Engine::KEY_A))
-                    cur = MainMenu::Config;
+                    state.menu = MainMenu::Config;
                 break;
             default: break;
         }
@@ -108,42 +116,64 @@ namespace BinF::Game {
         
     }
 
-    static void DisplayMainLoadingMsg(MainMenu& cur) {
+    static void DisplayMainWorlds() {
+        using Engine::JoystickY;
+        static s16 scroll = 0U;
+
+        if (Engine::ButtonPressed(Engine::KEY_B))
+            state.menu = MainMenu::Start;
+        else if (Engine::ButtonPressed(Engine::KEY_A)) {
+            if (state.settings.world)
+                state.menu = MainMenu::Warning;
+            else {
+                state.screen = GameScreen::Loading;
+                state.screenTarget = LoadTarget::NewWorld;
+            }
+        }
+        if (state.settings.world) scroll = 0;
+        else scroll -= JoystickY()/static_cast<s16>(u16m/10);
+
+        if (scroll < 0)
+            scroll = 0;
+        if (scroll > FontHeight * 2) scroll = FontHeight * 2;
+
+        DrawSurfaceWithText(state.settings.world ? "WORLD" : "You have no worlds yet, \npress [A] to create one", Surface::W64H64, (Engine::screen_x-64)/2, (Engine::screen_y-64)/2, state.settings.world, scroll);
+    }
+
+    static void DisplayMainLoadingMsg() {
         RenderText(MMMsgText, 10, 80);
 
         if (Engine::ButtonPressed(Engine::KEY_A)) {
-            cur = MainMenu::Start;
-            currentMode = GameMode::Loading;
-            currentTarget = LoadTarget::Game;
-            newSeedRequested = false;
+            state.menu = MainMenu::Start;
+            state.screen = GameScreen::Loading;
+            state.screenTarget = LoadTarget::OldWorld;
         } else if (Engine::ButtonPressed(Engine::KEY_B))
-            cur = MainMenu::Start;
+            state.menu = MainMenu::Start;
         else if (Engine::ButtonPressed(Engine::KEY_X)) {
-            cur = MainMenu::Start;
-            currentMode = GameMode::Loading;
-            currentTarget = LoadTarget::Game;
-            newSeedRequested = true;
+            state.menu = MainMenu::Start;
+            state.screen = GameScreen::Loading;
+            state.screenTarget = LoadTarget::NewWorld;
         }
     }
 
     static inline void DisplayMain() {
-        static MainMenu menu = MainMenu::Start;
-        
         Engine::DrawSprite(0, 0, TitleScreen, Engine::screen_x, Engine::screen_y);
 
-        switch (menu) {
+        switch (state.menu) {
             case MainMenu::Start:
-                DisplayMainStart(menu);
+                DisplayMainStart();
                 break;
             case MainMenu::Warning:
-                DisplayMainLoadingMsg(menu);
+                DisplayMainLoadingMsg();
+                break;
+            case MainMenu::Worlds:
+                DisplayMainWorlds();
                 break;
 
             default:
                 Logger.Error("(Game) Menu not found!");
-                menu = MainMenu::Start;
+                state.menu = MainMenu::Start;
                 break;
-
         }
 
     }
@@ -152,74 +182,87 @@ namespace BinF::Game {
         Engine::ClearFrame();
         RenderText("BEWARE! \n\nOn embedded systems, the game may reformat the SD card, proceed with [A]", 10, 10);
         if (Engine::ButtonPressed(Engine::KEY_A)) {
-            currentMode = GameMode::Start;
+            state.screen = GameScreen::Menu;
 
             if (FileSystem.State() == Engine::FSState::Good) {
                 if (FileSystem.FileExists(SettingsFileName)) {
-                    settingsf = &FileSystem.GetFile(SettingsFileName);
+                    state.settingsf = &FileSystem.GetFile(SettingsFileName);
                     u32 version = 0U;
-                    if (settingsf->IsValid()) {
-                        settingsf->Read(&version, sizeof(u32), 0U);
+                    if (state.settingsf->IsValid()) {
+                        state.settingsf->Read(&version, sizeof(u32), 0U);
                         if (version != SettingsVersion) {
                             Logger.Error("Settings version does not match!");
                             version = SettingsVersion;
-                            settingsLoadedCorrectly = false;
-                            settingsf->Delete();
-                            Engine::Delete(settingsf);
-                            settingsf = &FileSystem.CreateFile(SettingsFileName, sizeof(u32) + sizeof(Settings));
-                            if (!settingsf->IsValid()) return;
-                            settingsf->Write(&version, sizeof(u32));
+                            state.settings.world = false;
+                            state.settingsf->Delete();
+                            Engine::Delete(state.settingsf);
+                            state.settingsf = &FileSystem.CreateFile(SettingsFileName, sizeof(u32) + sizeof(Settings));
+                            if (!state.settingsf->IsValid()) return;
+                            state.settingsf->Write(&version, sizeof(u32));
                         } else {
-                            settingsf->Read(&settings, sizeof(Settings), sizeof(u32));
-                            settingsLoadedCorrectly = true;
+                            state.settingsf->Read(&state.settings, sizeof(Settings), sizeof(u32));
+                            state.settings.world = state.settings.world;
                         }
                     } else Logger.Error("(Game) Couldn't read settingsf");
                 } else {
-                    settingsLoadedCorrectly = false;
+                    state.settings.world = false;
                     Logger.Info("(Game) Creating settingsf...");
-                    settingsf = &FileSystem.CreateFile(SettingsFileName, sizeof(u32) + sizeof(Settings));
+                    state.settingsf = &FileSystem.CreateFile(SettingsFileName, sizeof(u32) + sizeof(Settings));
                     const u32 version = SettingsVersion;
-                    if (!settingsf->IsValid()) Logger.Error("(Game) Couldn't create settingsf");
-                    else settingsf->Write(&version, sizeof(u32));
+                    if (!state.settingsf->IsValid()) Logger.Error("(Game) Couldn't create settingsf");
+                    else state.settingsf->Write(&version, sizeof(u32));
                 }
             } else Logger.Crit("FileSystem state bad!");
         }
     }
-    static void LoadGame() {
-        const bool shouldGenNew = newSeedRequested || !settingsLoadedCorrectly;
-        if (shouldGenNew) 
-            DeleteWorld();
-        else Logger.Info("Didn't destroy old caches (probably)");
-        Seed worldSeed = shouldGenNew ? Engine::Random() : settings.worldseed;
-        SetSeed(worldSeed);
-        settings.worldseed = worldSeed;
+    static void LoadGame(bool n) {
+        if (!state.worldLoaded) {
+            const bool shouldGenNew = n || !state.settings.world;
+            if (shouldGenNew) 
+                DeleteWorld();
+            else Logger.Info("Didn't destroy old caches (probably)");
+            Seed worldSeed = shouldGenNew ? Engine::Random() : state.settings.worldseed;
+            SetSeed(worldSeed);
+            state.settings.worldseed = worldSeed;
 
-        InitWorld();
+            state.worldLoaded = true;
+            state.settings.world = true;
+            
+            InitWorld();
 
-        if (settingsf->IsValid())
-            settingsf->Write(&settings, sizeof(Settings), sizeof(u32));
-
-        currentMode = GameMode::Play;
+            if (state.settingsf->IsValid())
+                state.settingsf->Write(&state.settings, sizeof(Settings), sizeof(u32));
+        }
+        if (!n) {
+            Camera.SetPosition(state.settings.camX, state.settings.camY, state.settings.camCX, state.settings.camCY);
+        }
+        state.screen = GameScreen::Game;
     }
     static void DisplayLoading() {
-        switch (currentTarget) {
+        switch (state.screenTarget) {
             case LoadTarget::Start:
                 DisplayFileSystemWarning();
                 break;
-            case LoadTarget::Game:
-                LoadGame();
+            case LoadTarget::NewWorld:
+                LoadGame(true);
+                break;
+            case LoadTarget::OldWorld:
+                Logger.Info("(Game) Chosen to keep old world");
+                LoadGame(false);
                 break;
             default:
-                currentTarget = LoadTarget::Game;
+                Logger.Error("(Game) Unhandled screenTarget of type %u", (u32)state.screenTarget);
                 break;
         }
     }
 
     static void DisplayGame() {
         if (Engine::ButtonPressed(Engine::KEY_START)) {
-            SaveWorld();
-            DestroyWorld();
-            currentMode = GameMode::Start;
+            state.screen = GameScreen::Menu;
+            state.settings.camX = Camera.x;
+            state.settings.camY = Camera.y;
+            state.settings.camCX = Camera.cx;
+            state.settings.camCY = Camera.cy;
             return;
         }
 
@@ -237,40 +280,44 @@ namespace BinF::Game {
         static f32 avrgMs = 0.0F;
 
         Engine::Update();
+        Engine::Time last = Engine::GetTime();
 
-        switch (currentMode) {
-            case GameMode::Start:
+        switch (state.screen) {
+            case GameScreen::Menu:
                 DisplayMain();
                 break;
-            case GameMode::Play:
+            case GameScreen::Game:
                 DisplayGame();
                 break;
-            case GameMode::Loading:
+            case GameScreen::Loading:
                 DisplayLoading();
                 break;
             default: break;
         }
 
         char buf[10];
-        f32 frameMs = static_cast<f32>(Engine::DeltaTime());
+        f32 frameMs = static_cast<f32>(Engine::GetTime() - last);
         avrgMs = (avrgMs == 0.0F) ? frameMs : (msAlpha * frameMs + (1.0F - msAlpha) * avrgMs);
-        Engine::Snprintf(buf, sizeof(buf), "ms: %.1f", avrgMs);
+        Engine::Snprintf(buf, sizeof(buf), "ms - %.1f", avrgMs);
 
         RenderText(buf, 0, 0);
         Engine::PushFrame();
 
-        if (Engine::DeltaTime() < TargetMS) Engine::Wait(TargetMS-Engine::DeltaTime()-1U);
+        if (Engine::GetTime() - last < TargetMS) Engine::Wait(TargetMS - (Engine::GetTime() - last));
 
     }
 
     void End() {
-        if (currentMode == GameMode::Play) {
+        if (state.worldLoaded) {
             SaveWorld();
             DestroyWorld();
+            state.worldLoaded = false;
         }
 
-        if (settingsf->IsValid())
+        if (settingsf->IsValid()) {
+            settingsf->Write(&state.settings, sizeof(Settings), sizeof(u32));
             Engine::Delete(settingsf);
+        }
 
         Engine::Exit();
     }
