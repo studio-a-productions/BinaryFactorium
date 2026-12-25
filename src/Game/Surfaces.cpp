@@ -7,7 +7,7 @@
 #include <BinF/Game/Font.hpp>
 
 namespace BinF::Game {
-    constexpr Engine::screen_pos surfacePadding = 4;
+    constexpr Engine::screen_pos surfacePadding = 6;
 
     void DrawSurface(Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel) {
         switch (surface) {
@@ -38,7 +38,7 @@ namespace BinF::Game {
 
         switch (surface) {
             case Surface::W48H32:
-                DrawSurface(surface, x, y);
+                DrawSurface(surface, x, y, sel);
                 txtX = x + surfacePadding;
                 txtY = y + surfacePadding;
 
@@ -46,7 +46,7 @@ namespace BinF::Game {
                 txtYEnd = txtY - 2*surfacePadding + Surf48x32Sizes[1];
                 break;
             case Surface::W64H48:
-                DrawSurface(surface, x, y);
+                DrawSurface(surface, x, y, sel);
                 txtX = x + surfacePadding;
                 txtY = y + surfacePadding;
 
@@ -54,7 +54,7 @@ namespace BinF::Game {
                 txtYEnd = txtY - 2*surfacePadding + Surf64x48Sizes[1];
                 break;
             case Surface::W64H64:
-                DrawSurface(surface, x, y);
+                DrawSurface(surface, x, y, sel);
                 txtX = x + surfacePadding;
                 txtY = y + surfacePadding;
 

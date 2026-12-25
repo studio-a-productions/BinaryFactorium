@@ -49,8 +49,6 @@ namespace BinF::Game {
 
     enum class MainMenu : u8 { Start, Warning, Config, Worlds, Error };
 
-    Engine::FileHandle* settingsf = &Engine::InvalidFile;
-
     struct Settings {
         bool world;
         Seed worldseed;
@@ -67,10 +65,27 @@ namespace BinF::Game {
         GameScreen screen = GameScreen::Loading;
         LoadTarget screenTarget = LoadTarget::Start;
         Settings settings;
-        Engine::FileHandle* settingsf;
+        Engine::FileHandle* settingsf = &Engine::InvalidFile;
     };
 
     static GameState state = GameState{};
+
+
+    static inline void SaveCameraPosition() {
+        state.screen = GameScreen::Menu;
+        state.settings.camX = Camera.x;
+        state.settings.camY = Camera.y;
+        state.settings.camCX = Camera.cx;
+        state.settings.camCY = Camera.cy;
+
+        if (state.settingsf->IsValid())
+            state.settingsf->Write(&state.settings, sizeof(Settings), sizeof(u32));
+    }
+
+    static void DumpSettingsContents() {
+        Logger.Info("Settings: %d.%d, %d.%d, %u", state.settings.camX, state.settings.camCX, state.settings.camY, state.settings.camCY);
+    }
+
 
     void Start() {
         Engine::Init();
@@ -200,8 +215,9 @@ namespace BinF::Game {
                             if (!state.settingsf->IsValid()) return;
                             state.settingsf->Write(&version, sizeof(u32));
                         } else {
+                            Logger.Info("(Game) Reading Settings...");
                             state.settingsf->Read(&state.settings, sizeof(Settings), sizeof(u32));
-                            state.settings.world = state.settings.world;
+                            DumpSettingsContents();
                         }
                     } else Logger.Error("(Game) Couldn't read settingsf");
                 } else {
@@ -235,6 +251,7 @@ namespace BinF::Game {
         }
         if (!n) {
             Camera.SetPosition(state.settings.camX, state.settings.camY, state.settings.camCX, state.settings.camCY);
+            Logger.Info("(Game) Set Camera's position: %d.%d, %d.%d", Camera.x, Camera.cx, Camera.y, Camera.cy);
         }
         state.screen = GameScreen::Game;
     }
@@ -258,11 +275,7 @@ namespace BinF::Game {
 
     static void DisplayGame() {
         if (Engine::ButtonPressed(Engine::KEY_START)) {
-            state.screen = GameScreen::Menu;
-            state.settings.camX = Camera.x;
-            state.settings.camY = Camera.y;
-            state.settings.camCX = Camera.cx;
-            state.settings.camCY = Camera.cy;
+            SaveCameraPosition();
             return;
         }
 
@@ -309,14 +322,16 @@ namespace BinF::Game {
 
     void End() {
         if (state.worldLoaded) {
+            SaveCameraPosition();
             SaveWorld();
             DestroyWorld();
             state.worldLoaded = false;
         }
 
-        if (settingsf->IsValid()) {
-            settingsf->Write(&state.settings, sizeof(Settings), sizeof(u32));
-            Engine::Delete(settingsf);
+        if (state.settingsf->IsValid()) {
+            state.settingsf->Write(&state.settings, sizeof(Settings), sizeof(u32));
+            if (state.settingsf->ShouldFree())
+                Engine::Delete(state.settingsf);
         }
 
         Engine::Exit();

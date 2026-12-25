@@ -119,7 +119,9 @@ namespace BinF::Engine {
         return rs;
     }
 
-
+    bool FileHandle::ShouldFree() const {
+        return !(this == &InvalidFile);
+    }
 
 
 
