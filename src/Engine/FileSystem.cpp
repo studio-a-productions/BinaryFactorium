@@ -119,7 +119,9 @@ namespace BinF::Engine {
         return rs;
     }
 
-
+    bool FileHandle::ShouldFree() const {
+        return !(this == &InvalidFile);
+    }
 
 
 
@@ -143,7 +145,7 @@ namespace BinF::Engine {
         
         if (
             #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
-            !SD.begin(PIN_SDCARD_CS, GetSPI(), SPI_FREQUENCY, "/binf", MaxFiles, true)
+            !SD.begin(PIN_SDCARD_CS, GetSPI(), SPI_FREQUENCY, "/binf", MaxOpenFiles, true)
             #elif BINF_PLATFORM == DESKTOP_SDL
             false
             #else

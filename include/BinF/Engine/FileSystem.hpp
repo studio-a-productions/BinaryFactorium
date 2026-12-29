@@ -132,6 +132,7 @@ namespace BinF::Engine {
         FSResult
         Rename(FilePath) const;
 
+        bool ShouldFree() const;
         // afterwards, use Delete<FileHandle>(...); to free the handle's memory itself
         FSResult
         Delete();

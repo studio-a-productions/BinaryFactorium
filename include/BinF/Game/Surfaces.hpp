@@ -20,5 +20,5 @@ namespace BinF::Game {
     };
 
     void DrawSurface(Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel = false);
-    void DrawSurfaceWithText(const char* txt, Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel = false);
+    void DrawSurfaceWithText(const char* txt, Surface surface, Engine::screen_pos x, Engine::screen_pos y, bool sel = false, u16 offset = 0U);
 }
