@@ -27,7 +27,7 @@ namespace BinF::Engine {
         #endif
     }
 
-    inline void Memset(void* out, u8 a, u16 n) {
+    inline void Memset(void* out, u8 a, u32 n) {
         #if BINF_PLATFORM == FRI3D2024 || BINF_PLATFORM == FRI3D2026
         memset(out, a, n);
         #elif BINF_PLATFORM == DESKTOP_SDL

@@ -57,9 +57,25 @@ namespace BinF::Game {
     constexpr u8    SegmentsPerUpdate   = 12U;
 
     constexpr u32   MaxIndexedRegions   = 2048U;
+    constexpr u32   MaxIndexedPages     = 2048U;
+
+    constexpr u16   MaxBuildingsInView  = (Engine::screen_x*Engine::screen_y) / Engine::Sqr<u16>(16) + 3;
+    constexpr u16   BuildingsInPage     = Engine::MaxFileSize / 14U;
+    constexpr u16   PageSegLength       = 81U;
+    constexpr u16   PageSegsPerUpdate   = 12U;
+    constexpr u16   MaxBuildingsInChunk = ChunkTiles << 2U;
+    constexpr u16   PageSlotCount       = 6U;
+    constexpr u32   PageSegCount        = BuildingsInPage / PageSegLength;
+    constexpr u8    PageGroupX          = 3U;
+    constexpr u8    PageGroupY          = 2U;
+    static_assert(BuildingsInPage % PageSegLength == 0);
+    static_assert(MaxBuildingsInChunk * 6 < BuildingsInPage);
 
     static_assert(ChunkCacheMargin < ChunkCacheIndependent);
     static_assert(ChunkCacheIndependent % ChunkHomeSegment == 0);
+
+
+    // WorldFiles require the following header layout: 16 byte magic, 4 byte version, 4 byte layout. The rest are optional additions for each type
 
     /* 
         16 bytes of magic energy 
@@ -69,8 +85,18 @@ namespace BinF::Game {
             third, why not?
     */
     constexpr char Magic[] = "HoshimachiSuisei";
-    constexpr u32 CacheFileVersion  = 1;
+    constexpr char WorldIndexName[] = "windx.wf";
+    constexpr u32 WorldFileVersion = 2;
+    constexpr char WorldFileExtension[] = ".wf";
     using ChunkGenCache = u8[ChunkGenBytes];
+
+    struct WorldIndexHeader {
+        u8 Magic[16];
+        u32 Version;
+        u32 Reserved = 0U; // 0 for now
+        u32 Caches = 0U;
+        u32 Pages = 0U;
+    };
 
     struct CacheFileHeader {
         u8 Magic[16];
@@ -92,7 +118,7 @@ namespace BinF::Game {
         s32 x, y;
     };
 
-    constexpr u32 IndexFileSize = sizeof(u32) + MaxIndexedRegions * sizeof(Region);
+    constexpr u32 IndexFileSize = sizeof(WorldIndexHeader) + MaxIndexedRegions * sizeof(Region) + MaxIndexedPages * sizeof(BuildingMap);
 
     static_assert(IndexFileSize <= Engine::MaxFileSize);
 
@@ -102,7 +128,7 @@ namespace BinF::Game {
         // Ready: loaded and usuable
         // Flushing: Writing back to disk
         // Error: allocation failure!
-        enum class State : u8 { Empty = 0, Loading, Ready, Flushing, Error = 0xFF };
+        enum class State : u8 { Empty = 0, Loading, Ready, Flushing, Error = u8m };
         // Missing: not generated
         // Present: same as in file
         // Dirty: not equal to file (if exists already)
@@ -121,6 +147,46 @@ namespace BinF::Game {
     };
 
 
+    struct BuildingRecord {
+        WorldAxis x, y;
+        u8 index;
+        SubTile corner;
+        Building building;
+    };
+
+    struct BuildingPageHeader {
+        u8 Magic[16];
+        u32 Version;
+        u32 BytesPerRecord;
+    };
+
+    struct BuildingPage {
+        BuildingMap id;
+        BuildingRecord records[BuildingsInPage];
+    };
+
+    struct PageSlot {
+        enum class State : u8 { Empty, Loading, Ready, Flushing, Error = u8m };
+
+        State state = State::Empty;
+
+        bool dirty[BuildingsInPage / PageSegLength] = {};
+
+        u32 cursor = 0U;
+        u32 lastUse = 0U;
+
+        BuildingPage* page = nullptr;
+        Engine::FileHandle* file = nullptr;
+
+        // maybe later add prefetched regs
+    };
+
+    constexpr u32 PageRecordSegBytes = (u32)PageSegLength * sizeof(BuildingRecord);
+    constexpr u32 BuildingPageFileSize = sizeof(BuildingPageHeader) + BuildingsInPage * sizeof(BuildingRecord);
+
+    static_assert(BuildingPageFileSize <= Engine::MaxFileSize);
+
+
     static bool WorldViewInitialized = false;
     static WorldAxis LastCameraX = 0;
     static WorldAxis LastCameraY = 0;
@@ -129,9 +195,15 @@ namespace BinF::Game {
     static ChunkData WorldView[LocalChunkAmount] = { };
     static bool WorldViewDirty[LocalChunkAmount] = { };
     static CacheSlot CacheSlots[2]; // ~ 2 kb
+    static PageSlot PageSlots[PageSlotCount];
 
     // -1 when none is active
-    static s32 CurrentSlot = -1;
+    static s8 CurrentSlot = -1;
+    static s8 CurrentPage = 0U;
+
+    static Engine::FileHandle* WorldIndexFile = nullptr;
+
+    // functions ---
 
 
     static inline s32 RegionOf(WorldAxis chunkCoord) { return Engine::FloorDiv<s32>(chunkCoord, ChunkCacheIndependent); }
@@ -224,7 +296,11 @@ namespace BinF::Game {
     }
 
     static void CachePath(char* out, u32 n, s32 rx, s32 ry) {
-        Engine::Snprintf(out, n, "/cache_%ld_%ld%s", (long)rx, (long)ry, Engine::FSExtension);
+        Engine::Snprintf(out, n, "/world/cache_%ld_%ld%s%s", (long)rx, (long)ry, WorldFileExtension, Engine::FSExtension);
+    }
+
+    static void PagePath(char* out, u32 n, BuildingMap a) {
+        Engine::Snprintf(out, n, "/world/page_%lld%s%s", (long long)a, WorldFileExtension, Engine::FSExtension);
     }
 
 
@@ -248,39 +324,82 @@ namespace BinF::Game {
     }
 
     static Engine::FileHandle* OpenIndex(bool create) {
-        char path[50];
-        Engine::Snprintf(path, sizeof(path), "/world_index%s", Engine::FSExtension);
+        char path[30];
+        Engine::Snprintf(path, sizeof(path), "/%s%s", WorldIndexName, Engine::FSExtension);
 
         if (Engine::FileSystem.FileExists(path)) {
             Engine::FileHandle& file = Engine::FileSystem.GetFile(path);
-            return file.IsValid() ? &file : nullptr;
+            if (!file.IsValid()) return nullptr;
+
+            WorldIndexHeader hdr;
+            file.Read(&hdr, sizeof(hdr));
+            if (memcmp(hdr.Magic, Magic, 16U) != 0 ||
+                hdr.Version != WorldFileVersion ||
+                hdr.Reserved != 0U
+            ) {
+                Logger.Warn("(World) WINDX invalid, removing...");
+                file.Delete();
+                Engine::Delete(&file);
+                return create ? OpenIndex(true) : nullptr;
+            }
+            return &file;
         }
 
         if (!create) return nullptr;
 
         Engine::FileHandle& file = Engine::FileSystem.CreateFile(path, IndexFileSize);
         if (!file.IsValid()) return nullptr;
-        else return &file;
+        
+        WorldIndexHeader hdr;
+        memcpy(hdr.Magic, Magic, 16U);
+        hdr.Version     = WorldFileVersion;
+        hdr.Reserved    = 0U;
+        hdr.Caches      = 0U;
+        hdr.Pages       = 0U;
+
+        if (file.Write(&hdr, sizeof(WorldIndexHeader)) != Engine::FSResult::Ok) {
+            Logger.Error("(World) Couldn't write WINDX header, aborting creation...");
+            Engine::Delete(&file);
+            return nullptr;
+        }
+
+        return &file;
     }
 
     static void AddToIndex(const Region& r) {
-        Engine::FileHandle* file = OpenIndex(true);
-        if (!file) { Logger.Crit("(World) Couldn't open world index!"); return; }
+        if (!WorldIndexFile) {
+            Logger.Error("(World) WINDX not available to add to!");
+            return;
+        }
 
-        u32 count = 0U;
+        u32 count;
 
-        if (file->Read(&count, sizeof(count), 0U) == Engine::FSResult::Ok && count < MaxIndexedRegions) {
-            if (file->Write(&r, sizeof(Region), sizeof(u32) + count * sizeof(Region)) == Engine::FSResult::Ok) {
+        if (WorldIndexFile->Read(&count, sizeof(WorldIndexHeader::Caches), offsetof(WorldIndexHeader, Caches)) == Engine::FSResult::Ok && count < MaxIndexedRegions) {
+            if (WorldIndexFile->Write(&r, sizeof(Region), sizeof(WorldIndexHeader) + count * sizeof(Region)) == Engine::FSResult::Ok) {
                 count++;
-                file->Write(&count, sizeof(count), 0U);
+                WorldIndexFile->Write(&count, sizeof(WorldIndexHeader::Caches), offsetof(WorldIndexHeader, Caches));
             }
         } else Logger.Warn("(World) World index full/unreadable, DeleteWorld will miss!");
+    }
 
-        Engine::Delete<Engine::FileHandle>(file);
+    static void AddToIndex(const BuildingMap& bmp) {
+        if (!WorldIndexFile) {
+            Logger.Error("(World) WINDX not available to add to!");
+            return;
+        }
+
+        u32 count;
+
+        if (WorldIndexFile->Read(&count, sizeof(WorldIndexHeader::Pages), offsetof(WorldIndexHeader, Pages)) == Engine::FSResult::Ok && count < MaxIndexedPages) {
+            if (WorldIndexFile->Write(&bmp, sizeof(BuildingMap), sizeof(WorldIndexHeader) + (MaxIndexedRegions * sizeof(Region)) + count * sizeof(BuildingMap)) == Engine::FSResult::Ok) {
+                count++;
+                WorldIndexFile->Write(&count, sizeof(WorldIndexHeader::Pages), offsetof(WorldIndexHeader, Pages));
+            }
+        } else Logger.Warn("(World) World index full/unreadable, DeleteWorld will miss!");
     }
 
     static Engine::FileHandle* OpenCache(const Region& r, CacheFileHeader& header, bool create = true) {
-        char path[50];
+        char path[55];
         CachePath(path, sizeof(path), r.x, r.y);
 
         const bool exists = Engine::FileSystem.FileExists(path);
@@ -289,13 +408,16 @@ namespace BinF::Game {
 
         Engine::FileHandle& file = exists ? Engine::FileSystem.GetFile(path) : Engine::FileSystem.CreateFile(path, CacheFileSize);
 
-        if (!file.IsValid()) return nullptr;
+        if (!file.IsValid()) {
+            if (file.ShouldFree()) Engine::Delete(&file);
+            return nullptr;
+        }
 
         if (exists) {
             if (file.Size() != CacheFileSize || 
                 file.Read(&header, CacheHeaderSize) != Engine::FSResult::Ok || 
                 memcmp(header.Magic, Magic, 16) != 0 ||
-                header.Version != CacheFileVersion ||
+                header.Version != WorldFileVersion ||
                 header.BytesOfChunk != sizeof(ChunkData) ||
                 header.HomeX != r.x || header.HomeY != r.y
             ) {
@@ -307,7 +429,7 @@ namespace BinF::Game {
             header = {};
 
             memcpy(header.Magic, Magic, 16);
-            header.Version = CacheFileVersion;
+            header.Version = WorldFileVersion;
             header.BytesOfChunk = sizeof(ChunkData);
             header.HomeX = r.x;
             header.HomeY = r.y;
@@ -558,7 +680,7 @@ namespace BinF::Game {
             Finish(*next);
         }
         //if (CurrentSlot >= 0) BeginFlush(CacheSlots[CurrentSlot]);
-        CurrentSlot = static_cast<s32>(next - CacheSlots);
+        CurrentSlot = static_cast<s8>(next - CacheSlots);
     }
 
     static void UpdateCaches() {
@@ -591,19 +713,344 @@ namespace BinF::Game {
         
     }
 
+    static inline u32 PageSegOffset(u32 seg) {
+        return sizeof(BuildingPageHeader) + seg * PageRecordSegBytes;
+    }
+
+    static bool AttachBuildingMap(ChunkData& chunk, BuildingMap bmp) {
+        if (bmp == 0U) return false;
+
+        for (u8 i = 0U; i < 4U; i++)
+            if (chunk.Buildings[i] == bmp) return true;
+        for (u8 i = 0U; i < 4U; i++)
+            if (chunk.Buildings[i] == 0U) {
+                chunk.Buildings[i] = bmp;
+                return true;
+            }
+        
+        Logger.Error("(World) Chunk exceeded max of 4 building maps!");
+        return false;
+    }
+
+    static Engine::FileHandle* OpenPage(const BuildingMap bmp, BuildingPageHeader& header, bool create = true) {
+        char path[55];
+        PagePath(path, sizeof(path), bmp);
+
+        const bool exists = Engine::FileSystem.FileExists(path);
+        if (!exists && !create) return nullptr;
+
+        Engine::FileHandle& file = exists ? 
+            Engine::FileSystem.GetFile(path) : 
+            Engine::FileSystem.CreateFile(path, BuildingPageFileSize);
+
+        if (!file.IsValid()) {
+            // can usually be ignored, but for ultra safety, we'll just do this only here
+            if (file.ShouldFree()) Engine::Delete(&file);
+            return nullptr;
+        }
+
+        if (exists) {
+            if (file.Size() != BuildingPageFileSize || 
+                file.Read(&header, sizeof(BuildingPageHeader)) != Engine::FSResult::Ok || 
+                memcmp(&header.Magic, Magic, 16U) != 0 ||
+                header.Version != WorldFileVersion ||
+                header.BytesPerRecord != sizeof(BuildingRecord)
+            ) {
+                const bool gone = file.Delete() == Engine::FSResult::Ok;
+                if (file.ShouldFree()) Engine::Delete(&file);
+                return (gone && create) ? OpenPage(bmp, header, true) : nullptr;
+            }
+        } else {
+            header = {};
+            memcpy(&header.Magic, Magic, 16U);
+            header.Version = WorldFileVersion;
+            header.BytesPerRecord = sizeof(BuildingRecord);
+
+            if (file.Write(&header, sizeof(BuildingPageHeader)) != Engine::FSResult::Ok) {
+                if (file.ShouldFree()) Engine::Delete(&file);
+                return nullptr;
+            }
+        }
+
+        return &file;
+    }
+
+    static void ClosePageFile(PageSlot& slot) {
+        if (slot.file) {
+            Engine::Delete(slot.file);
+            slot.file = nullptr;
+        }
+    }
+
+    // Maybe change?
+
+    /// @brief Get the next id
+    /// @param x chunk.x
+    /// @param y chunk.y
+    /// @return Next BuildingMap
+    static BuildingMap NextBuildingMap(WorldAxis x, WorldAxis y) {
+        const u32 gx = static_cast<u32>(Engine::FloorDiv<s32>(x, PageGroupX));
+        const u32 gy = static_cast<u32>(Engine::FloorDiv<s32>(y, PageGroupY));
+
+        return (static_cast<u64>(gx) << 32) | static_cast<u32>(gy + 0x80000000U);
+    }
+
+    static inline bool HasBuildings(const ChunkData& chunk) {
+        return chunk.Buildings[0] == NextBuildingMap(chunk.x, chunk.y);
+    }
+
+    /// @brief Clears a page regardless of state
+    /// @param slot slot to clear
+    static void ClearPageSlot(PageSlot& slot) {
+        ClosePageFile(slot);
+
+        slot.state = PageSlot::State::Empty;
+        slot.cursor = 0U;
+
+        if (slot.page) slot.page->id = 0U;
+        for (u32 seg = 0U; seg < PageSegCount; seg++)
+            slot.dirty[seg] = false;
+    }
+
+    static bool PageHasAnyDirty(const PageSlot& slot) {
+        for (u32 seg = 0U; seg < PageSegCount; seg++)
+            if (slot.dirty[seg]) return true;
+        return false;
+    }
+
+    static bool FlushPageSegment(PageSlot& slot, u32 seg) {
+        if (!slot.page || seg >= PageSegCount || !slot.dirty[seg])
+            return true;
+        
+        if (!slot.file) {
+            BuildingPageHeader hdr;
+            slot.file = OpenPage(slot.page->id, hdr, true);
+            if (!slot.file) {
+                slot.state = PageSlot::State::Error;
+                return false;
+            }
+        }
+
+        const BuildingRecord* src = slot.page->records + (seg * PageSegLength);
+        const bool ok = (slot.file->Write(src, PageRecordSegBytes, PageSegOffset(seg)) == Engine::FSResult::Ok);
+
+        if (ok) slot.dirty[seg] = false;
+        else { 
+            Logger.Warn("(World) Couldn't write BuildingPage segment!");
+            slot.state = PageSlot::State::Error;
+            ClosePageFile(slot);
+        }
+
+        return ok;
+    }
+
+    static void StepPageSlot(PageSlot& slot, u16 budget) {
+        if (!slot.page || slot.state != PageSlot::State::Flushing) return;
+
+        u32 checked = 0U;
+        while (budget && checked < PageSegCount) {
+            if (slot.cursor >= PageSegCount) slot.cursor = 0U;
+            const u32 seg = slot.cursor++;
+            checked++;
+
+            if (!slot.dirty[seg]) continue;
+            if (!FlushPageSegment(slot, seg)) return;
+            budget--; 
+        }
+
+        if (!PageHasAnyDirty(slot)) 
+            ClearPageSlot(slot);
+    }
+
+    static void FinishPageFlush(PageSlot& slot) {
+        if (!slot.page) return;
+
+        for (u32 i = 0U; i < PageSegCount; i++) {
+            if (slot.cursor >= PageSegCount) slot.cursor = 0U;
+            const u32 seg = slot.cursor++;
+            if (slot.dirty[seg]) 
+                if (!FlushPageSegment(slot, seg))
+                    return;
+        }
+
+        ClearPageSlot(slot);
+    }
+
+    static BuildingPage* AcquirePage(BuildingMap bmp, bool allowBlock) {
+        static const u32 recordsBytes = BuildingsInPage * sizeof(BuildingRecord);
+
+        if (bmp == 0U) return nullptr;
+        
+        for (u8 i = 0U; i < PageSlotCount; i++) {
+            PageSlot& slot = PageSlots[i];
+            
+            if (!slot.page || slot.page->id != bmp) continue;
+
+            if (slot.state == PageSlot::State::Flushing) {
+                slot.state = PageSlot::State::Ready;
+                CurrentPage = static_cast<s8>(i);
+                return slot.page;
+            }
+            if (slot.state == PageSlot::State::Ready) {
+                CurrentPage = static_cast<s8>(i);
+                return slot.page;
+            }
+            if (slot.state == PageSlot::State::Loading) {
+                // probably should actually finish loading instead when 'allowBlock'
+                return nullptr;
+            }
+        }
+
+        s8 chosen = -1;
+        for (u8 i = 0U; i < PageSlotCount; i++)
+            if (PageSlots[i].state == PageSlot::State::Empty ||
+                PageSlots[i].state == PageSlot::State::Error
+            ) {
+                chosen = static_cast<s8>(i);
+                break;
+            }
+        if (chosen < 0)
+        for (u8 i = 0U; i < PageSlotCount; i++)
+            if (PageSlots[i].state == PageSlot::State::Flushing) {
+                chosen = static_cast<s8>(i);
+                break;
+            }
+        if (chosen < 0)
+        for (u8 i = 0U; i < PageSlotCount; i++) 
+            if (PageSlots[i].state == PageSlot::State::Ready) {
+                chosen = static_cast<s8>(i);
+                break;
+            }
+        if (chosen < 0) return nullptr;
+
+        PageSlot& target = PageSlots[chosen];
+        if (!target.page) return nullptr; // welp!
+
+        if (target.state == PageSlot::State::Flushing) {
+            if (!allowBlock) return nullptr;
+            FinishPageFlush(target);
+            if (target.state == PageSlot::State::Error)
+                ClosePageFile(target);
+        } else if (target.state == PageSlot::State::Ready && PageHasAnyDirty(target)) {
+            if (!allowBlock) {
+                target.cursor = 0U;
+                target.state = PageSlot::State::Flushing;
+                return nullptr;
+            }
+            FinishPageFlush(target);
+            if (target.state == PageSlot::State::Error)
+                ClosePageFile(target);
+        }
+        // always close before switching to another page file
+        ClosePageFile(target); // dup-calls are allowed
+
+        target.state = PageSlot::State::Loading;
+        target.cursor = 0U;
+        target.page->id = bmp;
+
+        for (u32 seg = 0U; seg < PageSegCount; seg++)
+            target.dirty[seg] = false;
+        
+        BuildingPageHeader hdr;
+        target.file = OpenPage(bmp, hdr, false);
+        if (target.file) {
+            
+            if (target.file->Read(target.page->records, recordsBytes, sizeof(BuildingPageHeader)) != Engine::FSResult::Ok) {
+                Engine::Memset(target.page->records, 0U, recordsBytes);
+                ClosePageFile(target);
+                target.state = PageSlot::State::Error;
+                return nullptr;
+            }
+        } else 
+            Engine::Memset(target.page->records, 0U, recordsBytes);
+
+        target.state = PageSlot::State::Ready;
+        CurrentPage = chosen;
+        return target.page;
+    }
+
+    static void MarkBuildingDirty(BuildingMap bmp, u16 recordIndx) {
+        if (bmp == 0U || recordIndx >= BuildingsInPage) return;
+
+        for (u8 i = 0U; i < PageSlotCount; i++) {
+            PageSlot& slot = PageSlots[i];
+            if (slot.page && slot.page->id == bmp && slot.state != PageSlot::State::Empty) {
+                slot.dirty[ recordIndx / PageSegLength] = true;
+                return;
+            }
+        }
+    }
+
+    static void RenderChunkBuildings(const ChunkData& chunk, s8 dx, s8 dy) {
+        for (u8 b = 0U; b < sizeof(ChunkData::Buildings) / sizeof(BuildingMap); b++) {
+            const BuildingMap bmp = chunk.Buildings[b];
+            if (bmp == 0U) continue;
+
+            const BuildingPage* page = AcquirePage(bmp, false);
+            if (!page) continue;
+
+            for (u16 r = 0U; r < BuildingsInPage; r++) {
+                const BuildingRecord& rec = page->records[r];
+                if (rec.building == Building::None) continue;
+                if (rec.x == chunk.x && rec.y == chunk.y)
+                    RenderBuilding(rec.building, dx, dy, rec.index, rec.corner);
+            }
+        }
+    }
+    
+
     // main routines (tha promisas) ------
+
+    void SnapToSubTileGrid(WorldAxis& chunkX, WorldAxis& chunkY, PixelOffset px, PixelOffset py, u8& indx, SubTile& corner) {
+        constexpr u32 chnkpx = static_cast<s32>(ChunkPixels);
+        
+        const s32 totalX = static_cast<s32>(chunkX) * chnkpx + static_cast<s32>(px);
+        const s32 totalY = static_cast<s32>(chunkY) * chnkpx + static_cast<s32>(py);
+
+        chunkX = Engine::FloorDiv<s32>(totalX, chnkpx);
+        chunkY = Engine::FloorDiv<s32>(totalY, chnkpx);
+
+        const s32 localPx = totalX - chunkX * chnkpx;
+        const s32 localPy = totalY - chunkY * chnkpx;
+
+        const u8 tileX = static_cast<u8>(localPx / (s32)TileSize);
+        const u8 tileY = static_cast<u8>(localPy / (s32)TileSize);
+
+        const bool right    = (localPx % (s32)TileSize) >= SubTileSize;
+        const bool down     = (localPy % (s32)TileSize) >= SubTileSize;
+
+        indx = static_cast<u8>(tileY * ChunkSize + tileX);
+        corner = MakeSubTile(right, down);
+    }
 
     void InitWorld() {
         ChunkData* buf = Engine::Malloc<ChunkData>(ChunkCacheArea*2, Engine::MemType::External);
         if (!buf) {
-            Logger.Crit("Could not allocate memory required for world!");
+            Logger.Crit("(World) Could not allocate memory required for Caches");
             return;
         }
         CacheSlots[0].Chunks = buf;
         CacheSlots[1].Chunks = buf + ChunkCacheArea;
+
+        BuildingPage* bpPool = Engine::Malloc<BuildingPage>(PageSlotCount, Engine::MemType::External);
+        if (!bpPool) {
+            Logger.Crit("(World) Could not allocate memory required for Pages");
+            return;
+        }
+        for (u8 i = 0; i < PageSlotCount; i++) {
+            PageSlots[i].page = bpPool + i;
+            PageSlots[i].page->id = 0U;
+            PageSlots[i].state = PageSlot::State::Empty;
+            PageSlots[i].file = nullptr;
+            PageSlots[i].cursor = 0U;
+            for (u32 seg = 0U; seg < BuildingsInPage / PageSegLength; seg++)
+                PageSlots[i].dirty[seg] = false;
+        }
+
+        WorldIndexFile = OpenIndex(true);
+        if (!WorldIndexFile) Logger.Crit("(World) Couldn't open WINDX!");
     }
     
-    // HELPERS -------------
     static inline void RenderChunk(const u8 chunk, const PixelOffset start_cx, PixelOffset cy) {
         if ((start_cx + ChunkPixels < 0)  || (cy + ChunkPixels < 0))    return;
         if ((start_cx > Engine::screen_x) || (cy > Engine::screen_y))   return;
@@ -739,6 +1186,14 @@ namespace BinF::Game {
         CurrentSlot = -1;
         Engine::Free<ChunkData>(CacheSlots[0].Chunks);
         CacheSlots[0].Chunks = CacheSlots[1].Chunks = nullptr;
+
+        Engine::Free(PageSlots[0].page);
+        for (PageSlot& slot : PageSlots) {
+            slot.page = nullptr;
+            ClearPageSlot(slot);
+        }
+
+        if (WorldIndexFile && WorldIndexFile->ShouldFree()) Engine::Delete(WorldIndexFile); 
     }
 
     void RegenWorld() {
@@ -755,23 +1210,23 @@ namespace BinF::Game {
     void DeleteWorld() {
         constexpr u32 PerBatch = 12U;
         RegenWorld(); // force closing;
-        
-        Engine::FileHandle* indxf = OpenIndex(false);
-        if (!indxf) return; // no indxf, no deleting anything
+
+        if (!WorldIndexFile) return;
+        Engine::FileHandle& windx = *WorldIndexFile;
         
         Region regs[PerBatch];
-        char path[50];
+        char path[55];
 
         u32 count = 0U;
-        if (indxf->Read(&count, sizeof(count), 0U) != Engine::FSResult::Ok) count = 0U;
+        if (windx.Read(&count, sizeof(count), offsetof(WorldIndexHeader, Caches)) != Engine::FSResult::Ok) count = 0U;
         if (count > MaxIndexedRegions) count = MaxIndexedRegions; // corrupt count or old count, override!
 
         u32 i = 0U;
         while (i < count) {
             const u32 batch = (count - i < PerBatch) ? count - i : PerBatch;
-            const u32 offset = sizeof(u32) + i * sizeof(Region);
+            const u32 offset = sizeof(WorldIndexHeader) + i * sizeof(Region);
 
-            if (indxf->Read(regs, batch * sizeof(Region), offset) != Engine::FSResult::Ok) {
+            if (windx.Read(regs, batch * sizeof(Region), offset) != Engine::FSResult::Ok) {
                 i += batch;
                 continue;
             }
@@ -789,8 +1244,8 @@ namespace BinF::Game {
             i += batch;
         }
 
-        indxf->Delete();
-        Engine::Delete<Engine::FileHandle>(indxf);
-
+        windx.Delete();
+        Engine::Delete(WorldIndexFile);
+        WorldIndexFile = nullptr;
     }
 }

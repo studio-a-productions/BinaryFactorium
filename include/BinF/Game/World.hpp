@@ -15,6 +15,8 @@ namespace BinF::Game {
     using WorldAxis = s32;
     constexpr s64 WorldAxisMin = (std::numeric_limits<WorldAxis>::min)(), WorldAxisMax = (std::numeric_limits<WorldAxis>::max)();
 
+    void SnapToSubTileGrid(WorldAxis& chunkX, WorldAxis& chunkY, PixelOffset px, PixelOffset py, u8& indx, SubTile& corner);
+
     // can read from disk ?
     void InitWorld();
 

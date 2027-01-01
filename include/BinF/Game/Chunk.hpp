@@ -7,6 +7,7 @@
 #pragma once
 
 #include "Tile.hpp"
+#include "Buildings.hpp"
 
 namespace BinF::Game {
     // Sub-Chunk Coordinates
@@ -16,9 +17,11 @@ namespace BinF::Game {
     constexpr u16 ChunkTiles = 16U*16U;
     constexpr u16 ChunkSize  = 16U;
     constexpr PixelOffset ChunkPixels = ChunkSize*TileSize;
+    constexpr PixelOffset SubTileSize = TileSize / 2;
+
     struct ChunkData {
         s32 x, y;
         Tile Tiles[ChunkTiles]; // ChunkTiles array
-        // other data may later be added
+        BuildingMap Buildings[4];
     };
 }
